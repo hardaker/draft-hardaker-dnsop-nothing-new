@@ -13,3 +13,6 @@ else
 	    https://github.com/martinthomson/i-d-template $(LIBDIR)
 endif
 endif
+
+decisions.txt: decisions.dot
+	cat $< | graph-easy > decisions.txt
