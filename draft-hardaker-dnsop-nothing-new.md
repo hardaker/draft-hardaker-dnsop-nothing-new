@@ -28,10 +28,12 @@ author:
 normative:
   RFC1035:
   RFC6891: # EDNS0
+  RFC2181: # updated TC guidelines
 
 informative:
   BCP237:  # DNSSEC
   RFC8767: # serve stale
+  RFC9199: # large scale dns operators guidelines
 
 --- abstract
 
@@ -123,7 +125,15 @@ PQC algorithms.
 
 # Usage
 
-## Client usage
+At a high level, DNS clients will send a query with the NN bit set.
+When DNS servers need to respond with truncated queries, they can
+choose to include any RRsets that will fit and set the NN bit to
+indicate other records may be used from the cache.  Specifically, this
+allows clients to perform DNSSEC validation using cached DS records,
+DNSKEYs, and RRSIGs.  Section {{client}} discusses DNS client usage
+and Section {{server}} discusses DNS server usage in greater detail.
+
+## Client usage {#client}
 
 A client SHOULD determine if the answer to its query is already
 cached, as it normally would.  When not cached, a DNS client SHOULD
@@ -157,50 +167,54 @@ associated RRSIG.
 A flow diagram for this process is as follows:
 
 ``` text
-                           +----------+
-                           | Response |
-                           | Received |
-                           +----------+
-                             |
-                             |
-                             v
-       +-----------+  No   +----------+
-       |   Done    | <---- | TC set?  |
-       +-----------+       +----------+
-                             |
-                             | Yes
-                             v
-       +-----------+       +----------+
-       |  Requery  |       |          |
-       |   over    |  No   | NN set?  |
-  +--> | streaming | <---- |          |
-  |    +-----------+       +----------+
-  |      ^                   |
-  |      |                   | Yes
-  |      |                   v
-  |      |                 +----------+
-  |      |           No    |  Cached  |
-  | No   +---------------- |  data?   |
-  |                        +----------+
-  |                          |
-  |                          | Yes
-  |                          v
-  |                        +----------+
-  |                        |  DNSSEC  |
-  +----------------------- |  Valid?  |
-                           +----------+
-                             |
-                             | Yes
-                             v
-                           +----------+
-                           |  Reuse   |
-                           |  Cached  |
-                           |  Data    |
-                           +----------+
-
+               +-------------------+
+               |     Response      |
+               |     Received      |
+               +-------------------+
+                 |
+                 |
+                 v
++------+  No   +-------------------+
+| Done | <---- |      TC set?      |
++------+       +-------------------+
+                 |
+                 | Yes
+                 v
+               +-------------------+       +-------------------+
+               |                   |       |      Requery      |
+               |      NN set?      |  No   |       over        |
+               |                   | ----> |     streaming     |
+               +-------------------+       +-------------------+
+                 |                           ^      ^      ^
+                 | Yes                       | No   | No   | No
+                 v                           |      |      |
+               +-------------------+         |      |      |
+               |      Cached       |         |      |      |
+               |       data?       | --------+      |      |
+               +-------------------+                |      |
+                 |                                  |      |
+                 | Yes                              |      |
+                 v                                  |      |
+               +-------------------+                |      |
+               |       Data        |                |      |
+               |     Matches?      | ---------------+      |
+               +-------------------+                       |
+                 |                                         |
+                 | Yes                                     |
+                 v                                         |
+               +-------------------+                       |
+               |      DNSSEC       |                       |
+               |      Valid?       | ----------------------+
+               +-------------------+
+                 |
+                 | Yes
+                 v
+               +-------------------+
+               | Reuse Cached Data |
+               +-------------------+
 ```
 
-## Authoritative Servers
+## Authoritative Servers {#server}
 
 When an authoritative server supports this specification and receives
 a request that would normally cause it to set the TC bit, it MAY set
