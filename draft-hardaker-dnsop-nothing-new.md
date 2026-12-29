@@ -326,18 +326,18 @@ Note: LARGE records and their identifier numbers need only be generated
 and track for records which are expected to generate truncated
 responses.
 
-## Discussion: Alternative LARGE formats
+## Sub-Discussion: Alternative LARGE formats
 
 Could be a TXT style record with the more modern key=value syntax, at
 the cost of a size increase.
 
-## Discussion: Alternative LARGE record placement
+## Sub-Discussion: Alternative LARGE record placement
 
 This could be done with an underbar label instead, with something like
 a _large.example.com record instead.  (this is more difficult than it
 sounds and probably won't work well in practice)
 
-## Discussion: Signaling to the parent with a LARGE record
+## Sub-Discussion: Signaling to the parent with a LARGE record
 
 Another option is to actually have the resolver send a signal to the
 parent about its cache using an embedded LARGE record within an EDNS0
