@@ -7,17 +7,20 @@ tc [label="TC set?"];
 done [label="Done"];
 nn [label="NN set?"];
 cached [label="Cached\ndata?"];
+matches [label="Data\nMatches?"];
 valid [label="DNSSEC\nValid?"];
 reuse [label="Reuse Cached Data"];
 tcp [label="Requery\nover\nstreaming"];
 
 received -> tc;
-tc -> done [label="No"];
 tc -> nn [label="Yes"];
+tc -> done [label="No"];
 nn -> tcp [label="No"];
 nn -> cached [label="Yes"];
 cached -> tcp [label="No"];
-cached -> valid [label="Yes"];
+cached -> matches [label="Yes"];
+matches -> tcp [label="No"];
+matches -> valid [label="Yes"];
 valid -> tcp [label="No"];
 valid -> reuse [label="Yes"];
 
