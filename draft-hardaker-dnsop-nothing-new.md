@@ -123,6 +123,10 @@ and transmission time.  Especially when much larger packet sizes are
 in use, such as the increasing size of DNSSEC records associated with
 PQC algorithms.
 
+# Conventions and Definitions {#definitions}
+
+{::boilerplate bcp14-tagged}
+
 # Usage
 
 At a high level, DNS clients will send a query with the NN bit set.
@@ -132,6 +136,9 @@ indicate other records may be used from the cache.  Specifically, this
 allows clients to perform DNSSEC validation using cached DS records,
 DNSKEYs, and RRSIGs.  Section {{client}} discusses DNS client usage
 and Section {{server}} discusses DNS server usage in greater detail.
+
+The trustability of this (unsigned) signal is discussed in
+{{security}}.
 
 ## Client usage {#client}
 
@@ -221,69 +228,62 @@ a request that would normally cause it to set the TC bit, it MAY set
 the NN bit and response with only a partial answer, following the
 procedures below.
 
+# Discussion: Include an EDNS0 option for missing RRtypes?
+
+One potential addition could be the inclusion of a EDNS0 option that
+lists all the RRTYPEs that were not included in the response and
+associated with the query name.  Or even name/type pairings.
+
+## An option just listing RRTYPEs
+
+~~~
+                                                1   1   1   1   1   1
+        0   1   2   3   4   5   6   7   8   9   0   1   2   3   4   5
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+   0: |                            OPTION-CODE                        |
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+   2: |                           OPTION-LENGTH                       |
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+   4: | RRTYPE 1                                                      |
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+  10: / ...                                                           /
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+~~~
+
+## An option listing RRTYPEs for a name
+
+The implications of CNAMEs and other records may mean that other named
+data may have been left out as well, besides the base name.  Thus,
+potentially if we're going to perform a "missing" signal, we might
+want to include a EDNS0 record containing other names and their types:
+
+~~~
+                                                1   1   1   1   1   1
+        0   1   2   3   4   5   6   7   8   9   0   1   2   3   4   5
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+   0: |                            OPTION-CODE                        |
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+   2: |                           OPTION-LENGTH                       |
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+   4: | NAME_LEN                                                      |
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+   6: | NAME                                                          |
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+  10: / ...                                                           /
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+   4: | RRTYPE 1                                                      |
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+  10: / ...                                                           /
+      +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+~~~
 
 
+# Discussion: the LARGE Resource Record {#LARGE}
 
-
-This document specifies a "Nothing New" (NN) EDNS0 flag, a LARGE
-Redirection Resource record type, and describes how these two new
-additions can integrate with current and future DNSSEC DNSKEY and
-RRSIG records.  This potentially saves significant resources on both
-DNS clients and servers.
-
-- A new Nothing New (NN) EDNS0 DNS bit, to be used in conjunction with
-  the Truncated Response (TC) bit, that indicates the requested
-  records have not been changed recently.  Thus any cached data with
-  valid DNSSEC signatures is sufficient for use.  See {{NN}} for
-  details further.
-
-- A LARGE resource record that provides a hint about the current
-  record's version as a hint to whether or not a client needs to
-  refetch its contents.  See {{LARGE}} for details further.
-
-The trustability of these unsigned signals is discussed in
-{{security}}.
-
-The simple goal of these new features is to reduce the necessary
-number of large responses from authoritative servers when
-communicating with conforming resolver clients.  Effectively, these
-mechanisms allow for signaling both:
-
-1. That a recursive resolver may keep using cached records if they are
-   still validatable (the cached DNSSEC signatures are still valid).
-2. A version number of the data requested to ensure the value itself
-   in a cache has not changed.
-
-# Conventions and Definitions {#definitions}
-
-{::boilerplate bcp14-tagged}
-
-# The Nothing New flag {#NN}
-
-This document defines a Nothing New (NN) flag within the EDNS0 option
-header.  This flag SHOULD be set by DNS clients that support this
-specification (for example, DNSSEC validating recursive
-resolvers). This flag SHOULD be set by authoritative servers that
-support this specification and are returning a Truncation Response
-(TC) bit to indicate that nothing has changed recently in the
-requested resource record.  \[ED: the next sentence is no longer
-accurate \].  If the authoritative server is unable to determine that
-nothing new has changed with respect to that resource record, it MUST
-NOT set the NN bit in its response period.
-
-In short the NN flag is a signal that can be sent along with the
-Truncated Response (TC) flag to indicate both that data truncation has
-occurred to comply with packet size limits {{RFC6891}} and that any
-data with a still valid signature validity may be continued to use
-instead of refetching the data.
-
-This flag SHOULD be accompanied with a LARGE ({{LARGE}}) Resource
-Record as well.  If the DNSSEC signature on the LARGE RR can fit
-within the response, it MUST be included.  If the DNSSEC signature
-on the LARGE RR cannot fit within the response, the LARGE RR SHOULD be
-sent without it.
-
-# The LARGE Resource Record {#LARGE}
+This section contains information about my original idea of allowing
+for another record to indicate a "version" of the data being
+requested.  This could still be included, if desired.  I suspect it
+adds more complexity than it's worth.
 
 The LARGE Resource Record is a data freshness hint to DNS resolvers
 about the freshness of the authoritative data to compare against the
@@ -298,6 +298,12 @@ The RR contains the following fields:
 
 The name of this record MUST match the name of the record being
 requested in the query.
+
+This NN flag SHOULD be accompanied with a LARGE ({{LARGE}}) Resource
+Record as well.  If the DNSSEC signature on the LARGE RR can fit
+within the response, it MUST be included.  If the DNSSEC signature on
+the LARGE RR cannot fit within the response, the LARGE RR SHOULD be
+sent without it.
 
 ## Selecting identifier numbers
 
@@ -344,18 +350,6 @@ server will have to return a truncated response (and a LARGE record
 anyway). Thus, instead we place the burden on the resolver to figure
 out whether it needs to request the entire RRset (over TCP) or
 not.
-
-# Use with DNSSEC {#DNSSEC}
-
-The use of these techniques within DNSSEC is especially tricky even
-while other uses may be more straight forward, as RRSIG records
-themselves are frequently large but are needed to validate the data.
-For the average DNSSEC signed zone, it may be that only the DNSSEC
-records need to be tracked with identifier numbers.
-
-(TBD: I have ideas about large RRSIGs associated with small records
-that I haven't written here yet -- but PQC RRSIGs are expected to be
-large as well)
 
 # Security Considerations {#security}
 
