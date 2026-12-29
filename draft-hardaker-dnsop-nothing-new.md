@@ -41,9 +41,9 @@ impacts due to both the size increases and requiring TCP instead of
 only UDP.  Of particular note is the expected large increase in
 records relating to post-quantum signing algorithms.  To help
 mitigate, but not entirely prevent, these impacts, this document
-proposes a new "nothing new" NN flag, a LARGE Redirection Resource
-record type, and how these can integrate with current and future
-DNSSEC DNSKEY and RRSIG records.
+proposes a new "nothing new" (NN) flag that augments the existing
+Truncation (TC) flag for providing better guidance on when a complete
+data refresh is required.
 
 --- middle
 
@@ -54,16 +54,17 @@ specification at this point, and as such is not implementable.  It is
 designed to promote thought and discussion about how to handle large
 requests within the DNS using new mechanisms.)
 
-## Background
+## Background and Problem Statement
 
 The DNS protocol has increasingly needed to carry larger records than
 it was originally designed to carry.  This has resulted in performance
 impacts due to both the size increases and requiring TCP instead of
 only UDP.  Of particular note is the expected large increase in
-records relating to Post-Quantum-Computing (PQC) signing algorithms.
-Note that while this draft concentrates on PQC algorithms, the
-techniques proposed should help mitigate other large packet size
-issues with any types of DNS data.
+records relating to post-quantum signing algorithms.  To help
+mitigate, but not entirely prevent, these impacts, this document
+proposes a new "nothing new" (NN) flag that augments the existing
+Truncation (TC) flag for providing better guidance on when a complete
+data refresh is required.
 
 With the increase in size requirements being transmitted over DNS, we
 have but a few options to address the need for large RRsets and/or
@@ -80,37 +81,151 @@ of the options available:
    algorithms in DNSSEC
 
    But PQC algorithms will be significantly larger, even if we
-   standardize on an algorithms with the smallest key and signature
-   sizes.
+   standardize on an algorithms with the smallest PQC key and
+   signature sizes.
 
-3. Reduce the need for sending large responses in the first place. The
-   most obvious solution to this is to increase TTL values.  However,
-   that is not always possible.
+3. Reduce the need for frequently sending large responses in the first
+   place. The most obvious solution to this is to increase TTL values
+   since that has already been shown to have other benefits
+   {{RFC9199}}.  However, this may not be operationally viable and
+   data will need to be resent even when it is otherwise unchanged.
 
-This draft explores an additional mechanism to solve #3 by further
-reducing the quantity of large packets needed to be sent. It does this
-by indicating that no changes have been made to DNS records, which
-would otherwise be large and a burden to transmit frequently.
+This draft creates an additional mechanism to solve #3 by further
+reducing the quantity of large packets that need to be sent by adding
+a new signal to be used in combination with existing truncated
+(TC-bit) responses. Specifically, with the NN flag and a new EDNS0
+option, servers can indicate that no changes have been made to DNS
+records that will require a client to refetch the entire RRset again
+if the client still has validatable signatures for existing cached
+data.
 
 ## Technique Overview
 
-This document proposes a new "nothing new" NN flag, a LARGE
-Redirection Resource record type, and describes how these can
-integrate with current and future DNSSEC DNSKEY and RRSIG records.
+Currently, the truncation guidance in {{RFC1035}} is minimal at best
+and was thus later updated in {{RFC2181}}, which gives explicit
+guidance to the client to always requery when the TC bit is set:
 
-This document proposes two technical mechanisms for signaling that
-resource records have not changed since a previously obtained set, and
-thus do not need to be re-fetched.  This potentially saves significant
-resources on both the client and server.  These optimizations include:
+``` text
+                             When a DNS client receives a reply with TC
+   set, it should ignore that response, and query again, using a
+   mechanism, such as a TCP connection, that will permit larger replies.
+```
 
-- A new Nothing New (NN) DNS bit, to be used in conjunction with the
-  Truncated Response (TC) bit that indicates the requested records
-  have not been changed recently, and thus cached data is sufficient
-  fro use.  See {{NN}} for details.
+This document proposes an update to that guidance through the creation
+of the new Nothing New (NN) flag.  The purpose of this flag is simple:
+a signal from server to client that past cached data may be reused,
+rather than requiring a refetched over another protocol.
 
-- A LARGE resource record ({{LARGE}}) that serves as a hint about what
-  version of a record is current and whether or not a client needs to
-  refetch its contents.
+This allows for significant cost savings in terms of both bandwidth
+and transmission time.  Especially when much larger packet sizes are
+in use, such as the increasing size of DNSSEC records associated with
+PQC algorithms.
+
+# Usage
+
+## Client usage
+
+A client SHOULD determine if the answer to its query is already
+cached, as it normally would.  When not cached, a DNS client SHOULD
+NOT set the NN bit when sending a query for unknown records.
+
+### Sending NN requests
+
+When cached but expired data is available for potential reuse, a
+client supporting this specification MUST set the NN bit when sending
+a DNS request to the parent over a transport with limited packet sizes
+(e.g. UDP).  A client SHOULD NOT set the NN bit when transmitting DNS
+requests over a streaming transport (e.g. TCP or TLS).
+
+### Processing NN responses
+
+When the DNS client receives a response containing both the TC and NN
+bits set it MAY reuse the cached data instead of
+requerying over a streaming protocol (e.g. TCP) when the following
+conditions are met:
+
+- The cached RRsets match any RRsets included within the response.  If
+  any RRsets included in the response do not match in their entirety,
+  the cached data and the response data MUST NOT be used.
+- The cached RRsets remain DNSSEC valid (i.e. the associated RRSIGs
+  have not expired).
+
+If these conditions are met, a DNS client SHOULD also reset the TTL
+timer for the cached data to the original value indicated by the
+associated RRSIG.
+
+A flow diagram for this process is as follows:
+
+``` text
+                           +----------+
+                           | Response |
+                           | Received |
+                           +----------+
+                             |
+                             |
+                             v
+       +-----------+  No   +----------+
+       |   Done    | <---- | TC set?  |
+       +-----------+       +----------+
+                             |
+                             | Yes
+                             v
+       +-----------+       +----------+
+       |  Requery  |       |          |
+       |   over    |  No   | NN set?  |
+  +--> | streaming | <---- |          |
+  |    +-----------+       +----------+
+  |      ^                   |
+  |      |                   | Yes
+  |      |                   v
+  |      |                 +----------+
+  |      |           No    |  Cached  |
+  | No   +---------------- |  data?   |
+  |                        +----------+
+  |                          |
+  |                          | Yes
+  |                          v
+  |                        +----------+
+  |                        |  DNSSEC  |
+  +----------------------- |  Valid?  |
+                           +----------+
+                             |
+                             | Yes
+                             v
+                           +----------+
+                           |  Reuse   |
+                           |  Cached  |
+                           |  Data    |
+                           +----------+
+
+```
+
+## Authoritative Servers
+
+When an authoritative server supports this specification and receives
+a request that would normally cause it to set the TC bit, it MAY set
+the NN bit and response with only a partial answer, following the
+procedures below.
+
+
+
+
+
+This document specifies a "Nothing New" (NN) EDNS0 flag, a LARGE
+Redirection Resource record type, and describes how these two new
+additions can integrate with current and future DNSSEC DNSKEY and
+RRSIG records.  This potentially saves significant resources on both
+DNS clients and servers.
+
+- A new Nothing New (NN) EDNS0 DNS bit, to be used in conjunction with
+  the Truncated Response (TC) bit, that indicates the requested
+  records have not been changed recently.  Thus any cached data with
+  valid DNSSEC signatures is sufficient for use.  See {{NN}} for
+  details further.
+
+- A LARGE resource record that provides a hint about the current
+  record's version as a hint to whether or not a client needs to
+  refetch its contents.  See {{LARGE}} for details further.
 
 The trustability of these unsigned signals is discussed in
 {{security}}.
@@ -120,12 +235,10 @@ number of large responses from authoritative servers when
 communicating with conforming resolver clients.  Effectively, these
 mechanisms allow for signaling both:
 
-1. If a recursive resolver has data in its cache, it may keep using it
-   (assuming the cached DNSSEC signatures are still valid if it is
-   validating).
-2. A version number of the data requested to check against a
-   resolver's cache, providing a hint about whether the data in a
-   resolvers cache is actually old or the same.
+1. That a recursive resolver may keep using cached records if they are
+   still validatable (the cached DNSSEC signatures are still valid).
+2. A version number of the data requested to ensure the value itself
+   in a cache has not changed.
 
 # Conventions and Definitions {#definitions}
 
@@ -134,13 +247,15 @@ mechanisms allow for signaling both:
 # The Nothing New flag {#NN}
 
 This document defines a Nothing New (NN) flag within the EDNS0 option
-header.  This flag SHOULD be set by recursive resolvers that support
-this specification. This flag SHOULD be set by authoritative servers
-that support this specification and are returning a Truncation
-Response (TC) bit to indicate that nothing has changed recently in the
-requested resource record.  If the authoritative server is unable to
-determine that nothing new has changed with respect to that resource
-record, it MUST NOT set the NN bit in its response period.
+header.  This flag SHOULD be set by DNS clients that support this
+specification (for example, DNSSEC validating recursive
+resolvers). This flag SHOULD be set by authoritative servers that
+support this specification and are returning a Truncation Response
+(TC) bit to indicate that nothing has changed recently in the
+requested resource record.  \[ED: the next sentence is no longer
+accurate \].  If the authoritative server is unable to determine that
+nothing new has changed with respect to that resource record, it MUST
+NOT set the NN bit in its response period.
 
 In short the NN flag is a signal that can be sent along with the
 Truncated Response (TC) flag to indicate both that data truncation has
@@ -156,9 +271,9 @@ sent without it.
 
 # The LARGE Resource Record {#LARGE}
 
-The LARGE RR is a hint to the resolver about the freshness of the data
-at the server compared to the freshness of the data within the
-resolver's cache.
+The LARGE Resource Record is a data freshness hint to DNS resolvers
+about the freshness of the authoritative data to compare against the
+client's cache.
 
 The RR contains the following fields:
 
