@@ -447,7 +447,7 @@ Consider the following scenarios under which a machine-in-the-middle
   not exist.  If the TC bit is modified to false as well, a validating
   resolver will again have incomplete information and follow its
   normal validation procedures to prove this.
-  
+
 A resolver can be tricked by a MiM into to using stale data by simply
 dropping queries, triggering {{RFC8767}} or by setting the NN bit in
 the response so the resolver falls back to its stale cache.  At most,
