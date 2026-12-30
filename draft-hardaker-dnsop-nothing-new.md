@@ -140,7 +140,7 @@ and Section {{server}} discusses DNS server usage in greater detail.
 The trustability of this (unsigned) signal is discussed in
 {{security}}.
 
-## Client usage {#client}
+## Usage by DNS Clients {#client}
 
 A client SHOULD determine if the answer to its query is already
 cached, as it normally would.  When not cached, a DNS client SHOULD
@@ -152,7 +152,9 @@ When cached but expired data is available for potential reuse, a
 client supporting this specification MUST set the NN bit when sending
 a DNS request to the parent over a transport with limited packet sizes
 (e.g. UDP).  A client SHOULD NOT set the NN bit when transmitting DNS
-requests over a streaming transport (e.g. TCP or TLS).
+requests over a streaming transport (e.g. TCP or TLS).  A client
+SHOULD NOT set the NN bit when it does not have cached date relating
+to the potential request's CLASS/QNAME/QTYPE.
 
 ### Processing NN responses
 
@@ -161,9 +163,10 @@ bits set it MAY reuse the cached data instead of
 requerying over a streaming protocol (e.g. TCP) when the following
 conditions are met:
 
-- The cached RRsets match any RRsets included within the response.  If
-  any RRsets included in the response do not match in their entirety,
-  the cached data and the response data MUST NOT be used.
+- The cached RRsets match any RRsets included within the response's
+  ANSWER section.  If any RRsets included in the response do not match
+  in their entirety, the cached data and the response data MUST NOT be
+  used.
 - The cached RRsets remain DNSSEC valid (i.e. the associated RRSIGs
   have not expired).
 
@@ -221,12 +224,39 @@ A flow diagram for this process is as follows:
                    +-------------------+
 ~~~
 
-## Authoritative Servers {#server}
+Note: a DNS client MAY choose to cache multiple RRsets per
+CLASS/QNAME/QTYPE to allow for reuse of any matching set returned by a
+DNS server.  Clients doing so MUST still validate the resulting records.
 
-When an authoritative server supports this specification and receives
-a request that would normally cause it to set the TC bit, it MAY set
-the NN bit and response with only a partial answer, following the
-procedures below.
+## Usage by DNS servers {#server}
+
+When a DNS server (authoratative or recursive resolver) supports this
+specification and receives a request with the NN-bit set that would
+also normally cause the server to set the TC bit in the response, then
+it SHOULD set the NN bit in a response created following the
+guidelines below.  The server following these guidelines MUST fit
+these records within a response conforming to the Requestor's UDP
+Payload Size size ({{RFC6891}} Section 6.2.3).
+
+1. If the DNS server is able to return an entire RRset matching the
+   requested CLASS/QNAME/QTYPE in the ANSWER section, it SHOULD so.
+
+2. If the DNS server is able to return entire RRsets for additional
+   records in the ANSWER section, such as corresponding CNAME target
+   record information, it SHOULD do so.
+
+3. The DNS server MAY include any additional records it can in the
+   response's AUTHORITY or ADDITIONAL section in addition to the EDNS0
+   record, which it MUST include.
+
+4. The DNS server SHOULD NOT include RRSIGs for any of the records
+   added in the previous steps.
+
+DNS servers may implement additional implementation specific features
+and logic to determine when to return NN enabled responses.  When the
+NN bit is not going to be set in a response to the client, the server
+MUST NOT follow any of these guidelines and MUST behave as if the
+server did not support this specification for this response.
 
 # Discussion: Include an EDNS0 option for missing RRtypes?
 
@@ -353,18 +383,63 @@ not.
 
 # Security Considerations {#security}
 
-Obviously, using unsigned data to decide whether or not to retrieve
-signed data is a security concern. Having said that, there are already
-other specifications that show how to old data when the parental
-server cannot be contacted ({{RFC8767}}).
+DNSSEC signed RRsets are subject to two different timers.  The DNS
+record's TTL is frequently shorter lived (on the order of minutes to
+hours) and indicate to clients how frequently they should requery for
+given CLASS/QNAME/QTYPE triplets to determine if the records have
+changed.
+
+DNSSEC's RRSIG Inception and Expiration fields provide the frequently
+longer time window (on the order of days to weeks) in which the domain
+owner defines how long records may be reused at all.  These were not
+originally designed to indicate cache validity, but rather were
+created as an anti-replay protection mechanism.  This document, and
+the "Serving Stale Data to Improve DNS Resiliency" specification
+before it ({{RFC8767}}) extend this window to allow for reuse when
+RRsets are otherwise not available.  These specifications still adhere
+to the domain owners notion of safe value reuse even though the data
+itself may not have come from requeries.
+
+This specification uses an EDNS0 flag to signal when a client is
+willing to reuse cached data, and when a server is ok with the client
+doing so.  The EDNS0 resource record, however, is unsigned and thus
+subject to modification when not sent over a secure transport.
 
 This document merely provides a specification for the parental agent
-to deliberately say "nothing new". If there is a machine in the middle
-spoofing this signal, it already has an attack vector to cause a
-resolver to use stale data by simply dropping query or response so the
-resolver falls back to its stale cache.  At most, with this proposal
+to deliberately supports clients that do not need to needing for
+"nothing new". If there is a machine-in-the-middle (MiM) spoofing this
+signal, it already has an attack vector for modifying or dropping
+records in flight.
+
+TODO: separate out: NN-bit set by MiM for both client and server, and
+NN-bit cleared for both client and server.
+
+Consider the following scenarios under which the MiM can modify packets:
+
+- A MiM can set the NN bit to true when it was false: if the TC bit is
+  unmodified, at worst case this will cause the resolver to refetch
+  over a streaming transport.  If the TC bit is modified to a zero,
+  then a validating resolver will follow the same logic it does when
+  it has incomplete information.
+
+- A MiM can set the NN bit to false when it was true: if the TC bit is
+  unmodified (left as true), then the resolver will at worst refetch
+  all data over a streaming transport, as if this specification did
+  not exist.  If the TC bit is modified to false as well, a validating
+  resolver will again have incomplete information and follow its
+  normal validation procedures to prove this.
+  
+A resolver can be tricked by a MiM into to using stale data by simply
+dropping queries, triggering {{RFC8767}} or by setting the NN bit in
+the response so the resolver falls back to its stale cache.  At most,
+with this proposal and a MiM able to modify packets, validating DNS
 clients will end up using old data, which is already the case, albeit
 faster than waiting for a timeout.
+
+Note: A non-validating resolver is already subject to many styles of
+spoofing and modification (including modification of the data itself),
+and remains in the same state of vulnerability regardless of bit
+modifications.
 
 # IANA Considerations
 
