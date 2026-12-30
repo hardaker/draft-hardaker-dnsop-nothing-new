@@ -32,8 +32,11 @@ normative:
 
 informative:
   BCP237:  # DNSSEC
+  RFC7858: # DNS over TLS
+  RFC8484: # DNS over HTTPS
   RFC8767: # serve stale
   RFC9199: # large scale dns operators guidelines
+  RFC9250: # DNS over QUIC
 
 --- abstract
 
@@ -44,19 +47,14 @@ only UDP.  Of particular note is the expected large increase in
 records relating to post-quantum signing algorithms.  To help
 mitigate, but not entirely prevent, these impacts, this document
 proposes a new "nothing new" (NN) flag that augments the existing
-Truncation (TC) flag for providing better guidance on when a complete
-data refresh is required.
+Truncation (TC) flag that provides better guidance on when a complete
+data refresh is required.  The net effect of this technique will be
+reduced bandwidth and latency for both today's and future DNSSEC
+deployments.
 
 --- middle
 
 # Introduction
-
-(Ed: this is very much a work in progress and is not a fully specified
-specification at this point, and as such is not implementable.  It is
-designed to promote thought and discussion about how to handle large
-requests within the DNS using new mechanisms.)
-
-## Background and Problem Statement
 
 The DNS protocol has increasingly needed to carry larger records than
 it was originally designed to carry.  This has resulted in performance
@@ -65,53 +63,53 @@ only UDP.  Of particular note is the expected large increase in
 records relating to post-quantum signing algorithms.  To help
 mitigate, but not entirely prevent, these impacts, this document
 proposes a new "nothing new" (NN) flag that augments the existing
-Truncation (TC) flag for providing better guidance on when a complete
-data refresh is required.
+Truncation (TC) flag that provides better guidance on when a complete
+data refresh is required.  The net effect of this technique will be
+reduced bandwidth and latency for both today's and future DNSSEC
+deployments.
+
+## Background Problem and Solution Spaces
 
 With the increase in size requirements being transmitted over DNS, we
 have but a few options to address the need for large RRsets and/or
 mitigate the burden on authoritative servers. These are at least some
 of the options available:
 
-1. Encourage the switch to TCP for requests which are known to
-   generate large responses. Especially those performing DNSSEC (DO
-   bit) queries.
+1. Encourage DNS clients to switch to TCP for requests or other
+   streaming transports which are known to generate large
+   responses. Especially those performing DNSSEC (DO bit) queries.
 
-2. Investigate and deploy DNSSEC signing algorithms and deploy that
-   minimize the packet size impacts. We have already done this
-   recently, to some extent, with the shift to elliptic curve based
-   algorithms in DNSSEC
-
-   But PQC algorithms will be significantly larger, even if we
-   standardize on an algorithms with the smallest PQC key and
+2. Investigate and deploy DNSSEC signing algorithms that minimize the
+   packet size impacts. This has already shown benefits today with the
+   recent shift in deployments to elliptic curve based algorithms in
+   DNSSEC.  PQC algorithms, however, will be significantly larger even
+   if we standardize on an PQC algorithms with the smallest key and
    signature sizes.
 
 3. Reduce the need for frequently sending large responses in the first
-   place. The most obvious solution to this is to increase TTL values
-   since that has already been shown to have other benefits
-   {{RFC9199}}.  However, this may not be operationally viable and
-   data will need to be resent even when it is otherwise unchanged.
+   place. The most obvious solution is to increase TTL values which
+   has been shown to benefit both bandwidth and DDoS resiliency
+   {{RFC9199}}.  However, this may not always be operationally viable
+   and DNS data will need to be resent even when it is otherwise
+   unchanged.
 
-This draft creates an additional mechanism to solve #3 by further
+This draft creates an additional mechanism to solve #3 via further
 reducing the quantity of large packets that need to be sent by adding
 a new signal to be used in combination with existing truncated
 (TC-bit) responses. Specifically, with the NN flag and a new EDNS0
-option, servers can indicate that no changes have been made to DNS
-records that will require a client to refetch the entire RRset again
-if the client still has validatable signatures for existing cached
-data.
+option, DNS servers can indicate that no changes have been made to DNS
+records that require a client to refetch the entire RRset(s) again if the
+client still has validatable signatures for existing cached data.
 
 ## Technique Overview
 
 Currently, the truncation guidance in {{RFC1035}} is minimal at best
-and was thus later updated in {{RFC2181}}, which gives explicit
+and was thus later updated in {{RFC2181}}. {{RFC2181}} gives explicit
 guidance to the client to always requery when the TC bit is set:
 
-``` text
-                             When a DNS client receives a reply with TC
-   set, it should ignore that response, and query again, using a
-   mechanism, such as a TCP connection, that will permit larger replies.
-```
+> When a DNS client receives a reply with TC set, it should ignore
+> that response, and query again, using a mechanism, such as a TCP
+> connection, that will permit larger replies.
 
 This document proposes an update to that guidance through the creation
 of the new Nothing New (NN) flag.  The purpose of this flag is simple:
@@ -119,23 +117,42 @@ a signal from server to client that past cached data may be reused,
 rather than requiring a refetched over another protocol.
 
 This allows for significant cost savings in terms of both bandwidth
-and transmission time.  Especially when much larger packet sizes are
-in use, such as the increasing size of DNSSEC records associated with
-PQC algorithms.
+and latency.  This is especially true when much larger packet sizes
+are in use, such as the increasing size of DNSSEC records associated
+with PQC algorithms.
 
 # Conventions and Definitions {#definitions}
 
 {::boilerplate bcp14-tagged}
 
+## Additional terminology used in this docuemnt
+
+Stream transport
+: Generically refers to any DNS transport protocol that is not subject
+  to the packet size limitations like UDP is.  This includes DNS over
+  TCP and more recent protocols like DNS over TLS {{RFC7858}}, DNS
+  over HTTPS {{RFC8484}} and DNS over QUIC {{RFC9250}}.
+
+Entire RRsets
+: When transmitting DNS Resource Records a complete set would match
+  those that are signed by DNSSEC {{BCP237}}.  Because this
+  specification, at times, needs to verify complete record sets,
+  "entire RRsets" will be used when only partially transmitted RRsets
+  are not acceptable.  For example, when there are 4 AAAA addresses
+  associated with a CLASS/QNAME/QTYPE combination then when this
+  specification states the "entire RRset" must be transmitted, then
+  all 4 are required to be included.
+
 # Usage
 
-At a high level, DNS clients will send a query with the NN bit set.
-When DNS servers need to respond with truncated queries, they can
-choose to include any RRsets that will fit and set the NN bit to
-indicate other records may be used from the cache.  Specifically, this
-allows clients to perform DNSSEC validation using cached DS records,
-DNSKEYs, and RRSIGs.  Section {{client}} discusses DNS client usage
-and Section {{server}} discusses DNS server usage in greater detail.
+At a high level, NN-enabled DNS clients will send a query with the NN
+bit set.  When DNS servers need to respond with truncated queries,
+they can choose to include any RRsets that will fit and set the NN bit
+to indicate other records may be used from the cache.  Specifically,
+this allows clients to perform DNSSEC validation using cached DS
+records, DNSKEYs, and RRSIGs.  Section {{client}} discusses DNS client
+usage and Section {{server}} discusses DNS server usage in greater
+detail.
 
 The trustability of this (unsigned) signal is discussed in
 {{security}}.
@@ -143,8 +160,11 @@ The trustability of this (unsigned) signal is discussed in
 ## Usage by DNS Clients {#client}
 
 A client SHOULD determine if the answer to its query is already
-cached, as it normally would.  When not cached, a DNS client SHOULD
-NOT set the NN bit when sending a query for unknown records.
+cached, as it normally would.  This specification indicates when
+cached, but expired, RRset data may be reused via the use of the NN
+bit.  When the needed RRset data is not cached at all, a DNS client
+SHOULD NOT set the NN bit when sending a query for these unknown
+records.
 
 ### Sending NN requests
 
@@ -152,23 +172,26 @@ When cached but expired data is available for potential reuse, a
 client supporting this specification MUST set the NN bit when sending
 a DNS request to the parent over a transport with limited packet sizes
 (e.g. UDP).  A client SHOULD NOT set the NN bit when transmitting DNS
-requests over a streaming transport (e.g. TCP or TLS).  A client
-SHOULD NOT set the NN bit when it does not have cached date relating
-to the potential request's CLASS/QNAME/QTYPE.
+requests over a streaming transport (e.g. TCP or TLS).  A client MUST
+NOT set the NN bit when it does not have cached data relating to the
+potential request's CLASS/QNAME/QTYPE.
 
 ### Processing NN responses
 
 When the DNS client receives a response containing both the TC and NN
 bits set it MAY reuse the cached data instead of
-requerying over a streaming protocol (e.g. TCP) when the following
+requerying over a streaming transport (e.g. TCP) when the following
 conditions are met:
 
-- The cached RRsets match any RRsets included within the response's
-  ANSWER section.  If any RRsets included in the response do not match
-  in their entirety, the cached data and the response data MUST NOT be
-  used.
+- The cached RRsets exactly match any RRsets included within the
+  response's ANSWER section (even if the cached data's TTL timers have
+  expired).
 - The cached RRsets remain DNSSEC valid (i.e. the associated RRSIGs
   have not expired).
+
+If these conditions are not met the cached data and the response data
+MUST NOT be used and refetching of the data over a streaming transport
+is required.
 
 If these conditions are met, a DNS client SHOULD also reset the TTL
 timer for the cached data to the original value indicated by the
@@ -247,12 +270,12 @@ Payload Size size ({{RFC6891}} Section 6.2.3).
 
 3. The DNS server MAY include any additional records it can in the
    response's AUTHORITY or ADDITIONAL section in addition to the EDNS0
-   record, which it MUST include.
+   record.
 
 4. The DNS server SHOULD NOT include RRSIGs for any of the records
    added in the previous steps.
 
-DNS servers may implement additional implementation specific features
+DNS servers MAY implement additional implementation specific features
 and logic to determine when to return NN enabled responses.  When the
 NN bit is not going to be set in a response to the client, the server
 MUST NOT follow any of these guidelines and MUST behave as if the
@@ -335,7 +358,7 @@ within the response, it MUST be included.  If the DNSSEC signature on
 the LARGE RR cannot fit within the response, the LARGE RR SHOULD be
 sent without it.
 
-## Selecting identifier numbers
+## Sub-Discussion Selecting identifier numbers
 
 The identifier field MUST be selected from a unique set of values that
 will not duplicate during the lifetime of the DNSSEC signatures
@@ -405,16 +428,12 @@ willing to reuse cached data, and when a server is ok with the client
 doing so.  The EDNS0 resource record, however, is unsigned and thus
 subject to modification when not sent over a secure transport.
 
-This document merely provides a specification for the parental agent
-to deliberately supports clients that do not need to needing for
-"nothing new". If there is a machine-in-the-middle (MiM) spoofing this
-signal, it already has an attack vector for modifying or dropping
-records in flight.
+This document merely provides a specification for DNS servers to
+signal that they support their client's reuse of cached, but expired
+DNS data.
 
-TODO: separate out: NN-bit set by MiM for both client and server, and
-NN-bit cleared for both client and server.
-
-Consider the following scenarios under which the MiM can modify packets:
+Consider the following scenarios under which a machine-in-the-middle
+(MiM) can modify packets:
 
 - A MiM can set the NN bit to true when it was false: if the TC bit is
   unmodified, at worst case this will cause the resolver to refetch
@@ -455,5 +474,5 @@ The bad-idea fairy contributed greatly to the ideas behind this document.
 Joe Ably and Peter Thomassen had constructive advice to offer, even
 though he may not actually agree with the bad ideas in this document.
 
-TBD
+Others: TBD
 
